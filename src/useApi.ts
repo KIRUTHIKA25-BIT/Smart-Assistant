@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Subject, Task, User, Status } from './types';
+import { Subject, Task, User, Status, Priority, ChatMessage } from './types';
 
 export const useApi = () => {
   const [user, setUser] = useState<User | null>(() => {
@@ -130,6 +130,63 @@ export const useApi = () => {
     fetchTasks(userId);
   };
 
+  const chatWithAssistant = async (message: string, history: ChatMessage[]) => {
+    const res = await fetch('/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, history })
+    });
+    if (!res.ok) throw new Error('Failed to get response');
+    const data = await res.json();
+    return data.text;
+  };
+
+  const breakdownTask = async (title: string, deadline: string, priority: Priority, subjectId: string) => {
+    if (!user || !(user as any).id) return;
+    const userId = (user as any).id;
+    const res = await fetch('/api/ai/breakdown', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, deadline })
+    });
+    if (!res.ok) throw new Error('Failed to breakdown task');
+    const subtasks = await res.json();
+
+    for (const subtask of subtasks) {
+      await fetch('/api/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: crypto.randomUUID(),
+          userId,
+          subjectId,
+          title: subtask.title,
+          deadline: subtask.deadline || deadline,
+          priority,
+          status: Status.PENDING
+        })
+      });
+    }
+    fetchTasks(userId);
+  };
+
+  const generateSmartReminders = async (pendingTasks: Task[]) => {
+    if (!user || !(user as any).id) return [];
+    try {
+      const res = await fetch('/api/ai/reminders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tasks: pendingTasks })
+      });
+      if (!res.ok) throw new Error('Failed to generate reminders');
+      const hints = await res.json();
+      return hints;
+    } catch (e) {
+      console.error(e);
+      return [];
+    }
+  };
+
   return {
     user,
     subjects,
@@ -142,6 +199,9 @@ export const useApi = () => {
     deleteSubject,
     addTask,
     toggleTaskStatus,
-    deleteTask
+    deleteTask,
+    chatWithAssistant,
+    breakdownTask,
+    generateSmartReminders
   };
 };

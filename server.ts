@@ -3,6 +3,11 @@ import { createServer as createViteServer } from "vite";
 import Database from "better-sqlite3";
 import path from "path";
 import { fileURLToPath } from "url";
+import { GoogleGenAI, Type } from "@google/genai";
+import dotenv from "dotenv";
+
+dotenv.config({ path: ".env.local" });
+dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -115,6 +120,113 @@ async function startServer() {
     const userId = req.query.userId as string;
     db.prepare("DELETE FROM tasks WHERE id = ? AND userId = ?").run(id, userId);
     res.json({ success: true });
+  });
+
+  // --- AI Routes ---
+  let ai: any = null;
+  try {
+    ai = new GoogleGenAI({});
+  } catch (e) {
+    console.warn("⚠️ Warning: Gemini API key not found. AI features will be disabled.");
+  }
+
+  app.post("/api/ai/breakdown", async (req, res) => {
+    if (!ai) return res.status(500).json({ error: "Gemini API key not configured" });
+    try {
+      const { title, deadline } = req.body;
+      const prompt = `Break down the following academic task into 3 to 5 logical sub-tasks.
+Task: ${title}
+Overall Deadline: ${deadline}
+Ensure the earlier tasks have earlier deadlines before the overall deadline.`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                deadline: { type: Type.STRING },
+              },
+            },
+          },
+        },
+      });
+
+      const subtasks = JSON.parse(response.text || "[]");
+      res.json(subtasks);
+    } catch (e: any) {
+      console.error("AI Breakdown Error:", e.message);
+      res.status(500).json({ error: "Failed to generate subtasks" });
+    }
+  });
+
+  app.post("/api/ai/chat", async (req, res) => {
+    if (!ai) return res.status(500).json({ error: "Gemini API key not configured" });
+    try {
+      const { message, history } = req.body;
+      const contents = (history || []).map((msg: any) => ({
+        role: msg.role === "user" ? "user" : "model",
+        parts: [{ text: msg.text }]
+      }));
+      contents.push({ role: "user", parts: [{ text: message }] });
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents,
+        config: {
+          systemInstruction: "You are a friendly, encouraging Smart Academic Assistant. You help students understand concepts, review their study plans, and answer academic questions.",
+        }
+      });
+      res.json({ text: response.text });
+    } catch(e: any) {
+      console.error("AI Chat Error:", e.message);
+      res.status(500).json({ error: "Failed to get response" });
+    }
+  });
+
+  app.post("/api/ai/reminders", async (req, res) => {
+    if (!ai) return res.status(500).json({ error: "Gemini API key not configured" });
+    try {
+      const { tasks } = req.body;
+      if (!tasks || tasks.length === 0) {
+        return res.json([]);
+      }
+      const prompt = `Analyze these pending tasks and generate 2 to 3 smart academic reminders.
+Tasks: ${JSON.stringify(tasks)}
+Generate advice like "You have a high priority task due tomorrow, tackle it first!" or motivational encouragements.`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                message: { type: Type.STRING },
+                type: { type: Type.STRING, description: "Must be 'urgent', 'suggestion', or 'motivation'" },
+              },
+            },
+          },
+        },
+      });
+
+      const reminders = JSON.parse(response.text || "[]");
+      // Give them unique IDs
+      const remindersWithIds = reminders.map((r: any) => ({ ...r, id: crypto.randomUUID() }));
+      res.json(remindersWithIds);
+    } catch (e: any) {
+      console.error("AI Reminders Error:", e.message);
+      res.status(500).json({ error: "Failed to generate reminders" });
+    }
   });
 
   // Vite middleware for development

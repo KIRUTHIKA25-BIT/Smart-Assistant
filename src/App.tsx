@@ -13,13 +13,14 @@ import {
   ChevronRight,
   User as UserIcon,
   Mail,
-  Lock
+  Lock,
+  Sparkles
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApi } from './useApi';
-import { Priority, Status, Task, Subject } from './types';
+import { Priority, Status, Task, Subject, ChatMessage, SmartReminder } from './types';
 
-type Page = 'dashboard' | 'subjects' | 'tasks' | 'progress';
+type Page = 'dashboard' | 'subjects' | 'tasks' | 'progress' | 'assistant';
 
 export default function App() {
   const { 
@@ -34,7 +35,10 @@ export default function App() {
     deleteSubject, 
     addTask, 
     toggleTaskStatus, 
-    deleteTask 
+    deleteTask,
+    chatWithAssistant,
+    breakdownTask,
+    generateSmartReminders
   } = useApi();
 
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
@@ -199,6 +203,12 @@ export default function App() {
             icon={<BarChart3 size={20} />} 
             label="Progress" 
           />
+          <NavItem 
+            active={currentPage === 'assistant'} 
+            onClick={() => setCurrentPage('assistant')} 
+            icon={<Sparkles size={20} />} 
+            label="AI Assistant" 
+          />
         </nav>
 
         <div className="p-4 border-t border-slate-100">
@@ -227,6 +237,7 @@ export default function App() {
                 subjects={subjects} 
                 tasks={tasks} 
                 onToggleTask={toggleTaskStatus}
+                onGenerateReminders={generateSmartReminders}
               />
             </motion.div>
           )}
@@ -257,6 +268,7 @@ export default function App() {
                 onAdd={addTask} 
                 onToggle={toggleTaskStatus} 
                 onDelete={deleteTask} 
+                onBreakdown={breakdownTask}
               />
             </motion.div>
           )}
@@ -270,6 +282,17 @@ export default function App() {
               <ProgressPage 
                 tasks={tasks} 
               />
+            </motion.div>
+          )}
+          {currentPage === 'assistant' && (
+            <motion.div 
+              key="assistant"
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -20 }}
+              className="h-full"
+            >
+              <AIAssistantPage onChat={chatWithAssistant} />
             </motion.div>
           )}
         </AnimatePresence>
@@ -296,9 +319,13 @@ function NavItem({ active, onClick, icon, label }: { active: boolean, onClick: (
 
 // --- Pages ---
 
-function DashboardPage({ user, subjects, tasks, onToggleTask }: { user: any, subjects: Subject[], tasks: Task[], onToggleTask: (id: string) => void }) {
+function DashboardPage({ user, subjects, tasks, onToggleTask, onGenerateReminders }: { user: any, subjects: Subject[], tasks: Task[], onToggleTask: (id: string) => void, onGenerateReminders: (tasks: Task[]) => Promise<SmartReminder[]> }) {
   const pendingTasks = tasks.filter(t => t.status === Status.PENDING);
   const completedTasks = tasks.filter(t => t.status === Status.COMPLETED);
+  
+  const [reminders, setReminders] = React.useState<SmartReminder[]>([]);
+  const [isGenerating, setIsGenerating] = React.useState(false);
+
   
   const upcomingDeadlines = useMemo(() => {
     return [...pendingTasks]
@@ -350,17 +377,45 @@ function DashboardPage({ user, subjects, tasks, onToggleTask }: { user: any, sub
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Left Column */}
         <div className="lg:col-span-2 space-y-8">
-          {/* Alerts Section */}
-          <section className="card border-l-4 border-l-red-500">
-            <div className="flex items-center gap-2 mb-4">
-              <AlertCircle className="text-red-500" size={20} />
-              <h2 className="font-bold text-lg">Smart Alerts</h2>
+          {/* AI Reminders Section */}
+          <section className="card border-l-4 border-l-primary">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Sparkles className="text-primary" size={20} />
+                <h2 className="font-bold text-lg">AI Smart Reminders</h2>
+              </div>
+              <button 
+                onClick={async () => {
+                  setIsGenerating(true);
+                  const hints = await onGenerateReminders(pendingTasks);
+                  setReminders(hints);
+                  setIsGenerating(false);
+                }}
+                disabled={isGenerating || pendingTasks.length === 0}
+                className="text-sm px-3 py-1 bg-primary/10 text-primary font-bold hover:bg-primary/20 rounded-lg transition-all disabled:opacity-50"
+              >
+                {isGenerating ? 'Generating...' : '✨ Generate Insights'}
+              </button>
             </div>
-            {alerts.length > 0 ? (
+            
+            {reminders.length > 0 ? (
               <div className="space-y-3">
+                {reminders.map(r => (
+                  <div key={r.id} className={`p-4 rounded-xl border ${r.type === 'urgent' ? 'bg-red-50 border-red-100 text-red-800' : r.type === 'motivation' ? 'bg-emerald-50 border-emerald-100 text-emerald-800' : 'bg-blue-50 border-blue-100 text-blue-800'}`}>
+                    <h3 className="font-bold text-sm mb-1 flex items-center gap-2">
+                      {r.type === 'urgent' && <AlertCircle size={16} />}
+                      {r.title}
+                    </h3>
+                    <p className="text-sm">{r.message}</p>
+                  </div>
+                ))}
+              </div>
+            ) : alerts.length > 0 ? (
+              <div className="space-y-3">
+                <p className="text-slate-500 text-sm italic mb-2">Click generate for AI insights, or see your immediate alerts below:</p>
                 {alerts.map(alert => (
-                  <div key={alert.id} className="flex items-center justify-between p-3 bg-red-50 rounded-xl text-red-700 text-sm">
-                    <span className="font-medium">Deadline approaching: {alert.title}</span>
+                  <div key={alert.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl text-slate-700 text-sm border border-slate-100">
+                    <span className="font-medium">Due soon: {alert.title}</span>
                     <span>{new Date(alert.deadline).toLocaleDateString()}</span>
                   </div>
                 ))}
@@ -557,8 +612,10 @@ function SubjectsPage({ subjects, onAdd, onDelete }: { subjects: Subject[], onAd
   );
 }
 
-function TasksPage({ tasks, subjects, onAdd, onToggle, onDelete }: { tasks: Task[], subjects: Subject[], onAdd: (t: any) => void, onToggle: (id: string) => void, onDelete: (id: string) => void }) {
+function TasksPage({ tasks, subjects, onAdd, onToggle, onDelete, onBreakdown }: { tasks: Task[], subjects: Subject[], onAdd: (t: any) => void, onToggle: (id: string) => void, onDelete: (id: string) => void, onBreakdown?: (title: string, deadline: string, priority: Priority, subjectId: string) => Promise<void> }) {
   const [showAdd, setShowAdd] = useState(false);
+  const [useAI, setUseAI] = useState(false);
+  const [isBreakingDown, setIsBreakingDown] = useState(false);
   const [newTask, setNewTask] = useState({
     title: '',
     subjectId: '',
@@ -704,21 +761,48 @@ function TasksPage({ tasks, subjects, onAdd, onToggle, onDelete }: { tasks: Task
                   </div>
                 </div>
               </div>
+              <div className="flex items-center mt-4">
+                <label className="flex items-center gap-2 cursor-pointer select-none text-sm font-medium text-slate-700">
+                  <input 
+                    type="checkbox" 
+                    className="rounded border-slate-300 text-primary focus:ring-primary h-4 w-4"
+                    checked={useAI}
+                    onChange={(e) => setUseAI(e.target.checked)}
+                  />
+                  <Sparkles size={16} className="text-primary" />
+                  Auto breakdown with AI
+                </label>
+              </div>
               <div className="flex gap-3 mt-8">
-                <button onClick={() => setShowAdd(false)} className="flex-1 py-2 text-slate-600 font-medium hover:bg-slate-50 rounded-xl transition-all">
+                <button onClick={() => setShowAdd(false)} className="flex-1 py-2 text-slate-600 font-medium hover:bg-slate-50 rounded-xl transition-all" disabled={isBreakingDown}>
                   Cancel
                 </button>
                 <button 
-                  onClick={() => {
+                  onClick={async () => {
                     if (newTask.title && newTask.subjectId && newTask.deadline) {
-                      onAdd(newTask);
+                      if (useAI && onBreakdown) {
+                        setIsBreakingDown(true);
+                        try {
+                          await onBreakdown(newTask.title, newTask.deadline, newTask.priority, newTask.subjectId);
+                        } finally {
+                          setIsBreakingDown(false);
+                        }
+                      } else {
+                        onAdd(newTask);
+                      }
                       setNewTask({ title: '', subjectId: '', deadline: '', priority: Priority.MEDIUM, status: Status.PENDING });
                       setShowAdd(false);
+                      setUseAI(false);
                     }
                   }}
-                  className="flex-1 btn-primary"
+                  disabled={isBreakingDown}
+                  className="flex-1 btn-primary flex items-center justify-center gap-2"
                 >
-                  Create Task
+                  {isBreakingDown ? (
+                    <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Breaking Down...</>
+                  ) : (
+                    'Create Task'
+                  )}
                 </button>
               </div>
             </motion.div>
@@ -847,6 +931,91 @@ function ProgressBar({ label, current, total, color }: { label: string, current:
           animate={{ width: `${percent}%` }}
           className={`h-full ${color}`}
         />
+      </div>
+    </div>
+  );
+}
+
+function AIAssistantPage({ onChat }: { onChat: (msg: string, history: ChatMessage[]) => Promise<string> }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    { role: 'model', text: 'Hi there! I am your AI Study Assistant. What can I help you with today?' }
+  ]);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const sendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!input.trim() || loading) return;
+
+    const userMsg: ChatMessage = { role: 'user', text: input };
+    setMessages(prev => [...prev, userMsg]);
+    setInput('');
+    setLoading(true);
+
+    try {
+      const respText = await onChat(input, messages);
+      setMessages(prev => [...prev, { role: 'model', text: respText }]);
+    } catch (err) {
+      setMessages(prev => [...prev, { role: 'model', text: 'Sorry, I encountered an error. Please try again.' }]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-4">
+      <header>
+        <h1 className="text-3xl font-bold text-slate-900 flex items-center gap-2">
+          <Sparkles className="text-primary" size={28} /> AI Assistant
+        </h1>
+        <p className="text-slate-500 mt-1">Ask questions, test your knowledge, or get study tips.</p>
+      </header>
+
+      <div className="flex-1 card flex flex-col overflow-hidden bg-slate-50 border border-slate-200">
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {messages.map((msg, idx) => (
+            <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div className={`max-w-[75%] rounded-2xl p-4 ${
+                msg.role === 'user' 
+                  ? 'bg-primary text-white rounded-br-none' 
+                  : 'bg-white border border-slate-200 text-slate-800 rounded-bl-none shadow-sm'
+              }`}>
+                {msg.text.split('\n').map((line, i) => (
+                  <p key={i} className="min-h-[1rem]">{line}</p>
+                ))}
+              </div>
+            </div>
+          ))}
+          {loading && (
+            <div className="flex justify-start">
+              <div className="bg-white border border-slate-200 text-slate-800 rounded-2xl rounded-bl-none p-4 shadow-sm flex items-center gap-2">
+                <div className="w-2 h-2 bg-slate-300 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                <div className="w-2 h-2 bg-slate-300 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+                <div className="w-2 h-2 bg-slate-300 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="p-4 bg-white border-t border-slate-100">
+          <form onSubmit={sendMessage} className="flex items-center gap-2 relative">
+            <input 
+              type="text" 
+              className="input-field pr-24"
+              placeholder="Ask the assistant anything..."
+              value={input}
+              onChange={e => setInput(e.target.value)}
+              disabled={loading}
+            />
+            <button 
+              type="submit" 
+              disabled={loading || !input.trim()}
+              className="absolute right-2 top-1/2 -translate-y-1/2 px-4 py-1.5 bg-primary text-white rounded-lg font-medium text-sm disabled:opacity-50 transition-all hover:bg-primary/90"
+            >
+              Send
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   );

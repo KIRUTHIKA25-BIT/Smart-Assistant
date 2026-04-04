@@ -28,3 +28,15 @@ export interface User {
   name: string;
   email: string;
 }
+
+export interface ChatMessage {
+  role: 'user' | 'model';
+  text: string;
+}
+
+export interface SmartReminder {
+  id: string;
+  title: string;
+  message: string;
+  type: 'urgent' | 'suggestion' | 'motivation';
+}
